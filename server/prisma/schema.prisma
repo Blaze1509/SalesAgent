@@ -1,0 +1,216 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// role: HOST | SALES_ADMIN | SALES
+model User {
+  id           Int       @id @default(autoincrement())
+  name         String    @db.VarChar(100)
+  username     String    @unique @db.VarChar(50)
+  passwordHash String
+  role         String    @db.VarChar(20)
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  sessions     Session[]
+  firms        Firm[]
+  messages     Message[]
+  offers       Offer[]
+}
+
+model Session {
+  tokenHash String   @id
+  userId    Int
+  expiresAt DateTime @db.Timestamptz(3)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// One WhatsApp number. Consent and opt-out belong to the number, so they cover every firm that shares it.
+model Contact {
+  id            Int       @id @default(autoincrement())
+  phone         String    @unique @db.VarChar(15)
+  profileName   String?   @db.VarChar(200)
+  consentAt     DateTime? @db.Timestamptz(3)
+  consentSource String?   @db.VarChar(200)
+  optedOutAt    DateTime? @db.Timestamptz(3)
+  lastInboundAt DateTime? @db.Timestamptz(3)
+  lastMessageAt DateTime? @db.Timestamptz(3)
+  unread        Int       @default(0)
+  /// Set by the first client message nobody has answered yet; cleared by a reply or "No reply needed".
+  waitingSince  DateTime? @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  firms         Firm[]
+  messages      Message[]
+  offers        OfferRecipient[]
+  suggestions   Suggestion[]
+
+  @@index([lastMessageAt])
+  @@index([waitingSince])
+}
+
+model Firm {
+  id          Int      @id @default(autoincrement())
+  name        String   @db.VarChar(255)
+  gstNo       String?  @unique @db.VarChar(15)
+  contactName String?  @db.VarChar(100)
+  city        String?  @db.VarChar(100)
+  area        String?  @db.VarChar(100)
+  contactId   Int?
+  ownerId     Int?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  contact     Contact? @relation(fields: [contactId], references: [id])
+  owner       User?    @relation(fields: [ownerId], references: [id])
+
+  @@index([contactId])
+  @@index([ownerId])
+  @@index([name])
+}
+
+/// direction: IN | OUT. status is only used for OUT:
+/// queued > sending > accepted > sent > delivered > read, or failed, or unknown (it may have been sent, so it is never sent again).
+/// waId is "local:<clientKey>" until WhatsApp accepts the message.
+model Message {
+  id        Int      @id @default(autoincrement())
+  waId      String   @unique @db.VarChar(255)
+  contactId Int
+  direction String   @db.VarChar(3)
+  type      String   @db.VarChar(20)
+  text      String   @default("")
+  mediaId   String?  @db.VarChar(255)
+  status    String?  @db.VarChar(20)
+  errorCode Int?
+  sentAt    DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  clientKey String?  @unique @db.VarChar(64)
+  sentById  Int?
+  /// Set when the message is an offer, which never counts as an answer to the client.
+  offerId   Int?
+  /// Sent by the app itself, always with the exact text of an approved answer.
+  auto      Boolean  @default(false)
+  offer     Offer?   @relation(fields: [offerId], references: [id])
+  contact   Contact  @relation(fields: [contactId], references: [id])
+  sentBy    User?    @relation(fields: [sentById], references: [id])
+
+  @@index([contactId, sentAt])
+  @@index([status, nextAttemptAt])
+  @@index([offerId, sentAt])
+}
+
+/// One template message sent to many clients. status: DRAFT > SENDING <> PAUSED, then DONE.
+/// template is a copy of the approved template, taken when sending starts.
+model Offer {
+  id           Int       @id @default(autoincrement())
+  title        String    @db.VarChar(100)
+  templateName String    @db.VarChar(512)
+  language     String    @db.VarChar(20)
+  template     Json
+  values       Json
+  image        Bytes?
+  imageType    String?   @db.VarChar(20)
+  mediaId      String?   @db.VarChar(255)
+  mediaAt      DateTime? @db.Timestamptz(3)
+  status       String    @default("DRAFT") @db.VarChar(10)
+  pauseReason  String?   @db.VarChar(300)
+  createdById  Int?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  startedAt    DateTime? @db.Timestamptz(3)
+  finishedAt   DateTime? @db.Timestamptz(3)
+  createdBy    User?     @relation(fields: [createdById], references: [id])
+  recipients   OfferRecipient[]
+  messages     Message[]
+
+  @@index([status])
+}
+
+/// status: PENDING | SENT (a message was made; its result is on the message) | SKIPPED (opted out before their turn)
+model OfferRecipient {
+  offerId   Int
+  contactId Int
+  status    String  @default("PENDING") @db.VarChar(10)
+  offer     Offer   @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  contact   Contact @relation(fields: [contactId], references: [id])
+
+  @@id([offerId, contactId])
+  @@index([offerId, status])
+}
+
+/// Text the owner approved. It is everything the AI knows; auto allows it to be sent without a person.
+model Answer {
+  id        Int      @id @default(autoincrement())
+  title     String   @db.VarChar(150)
+  text      String
+  auto      Boolean  @default(false)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+}
+
+/// One row, id 1.
+model Settings {
+  id            Int     @id @default(1)
+  autoReply     Boolean @default(false)
+  minConfidence Int     @default(90)
+}
+
+/// What the AI made of the client's latest messages.
+/// status: PENDING > WORKING > READY, then what happened: AUTO (sent by the app), USED (sent unchanged by a person), CHANGED, IGNORED, OLD (overtaken).
+/// safe: every check passed, so it was sent automatically or would have been.
+model Suggestion {
+  id            Int      @id @default(autoincrement())
+  contactId     Int
+  lastMessageId Int
+  status        String   @default("PENDING") @db.VarChar(10)
+  topic         String?  @db.VarChar(20)
+  summary       String?
+  reason        String?  @db.VarChar(300)
+  draft         String?
+  answerId      Int?
+  confidence    Int?
+  safe          Boolean  @default(false)
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+  contact       Contact  @relation(fields: [contactId], references: [id])
+
+  @@index([contactId, id])
+  @@index([status, nextAttemptAt])
+  @@index([createdAt])
+}
+
+/// Numbers that belong to CallFlow staff. Their messages go to the CallFlow agent and are never stored here.
+model StaffNumber {
+  phone     String   @id @db.VarChar(15)
+  label     String   @db.VarChar(100)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+/// status: PENDING | DONE | FAILED. The payload is cleared once the job is finished.
+model ForwardJob {
+  waId          String   @id @db.VarChar(255)
+  payload       String?
+  status        String   @default("PENDING") @db.VarChar(10)
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([status, nextAttemptAt])
+}
+
+model AuditLog {
+  id     Int      @id @default(autoincrement())
+  userId Int?
+  action String   @db.VarChar(50)
+  detail Json     @default("{}")
+  at     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([at])
+}

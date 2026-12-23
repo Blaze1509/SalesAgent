@@ -1,0 +1,29 @@
+{
+  "name": "whatsapp-sales-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "prisma generate",
+    "db:local": "node scripts/localdb.mjs",
+    "db:deploy": "prisma migrate deploy",
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "user:create": "tsx --env-file=.env scripts/create-user.ts",
+    "backup": "node --env-file=.env scripts/backup.mjs",
+    "test": "node scripts/test.mjs"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "exceljs": "^4.4.0",
+    "express": "^4.22.3"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^24.19.5",
+    "prisma": "^6.19.3",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.localdb/
+*.log
+*.xlsx
+.localdb-backups/
+.tmp/

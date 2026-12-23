@@ -1,0 +1,35 @@
+# Render blueprint: one free web service that serves the API and the pages. The database is a free Neon project.
+# Values marked sync: false are typed into Render's dashboard, never saved here.
+services:
+  - type: web
+    name: whatsapp-sales
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    # Free services have no separate step for database updates, so the build runs them on the direct (not pooled) address.
+    buildCommand: >-
+      npm ci --include=dev --prefix web && npm run build --prefix web &&
+      npm ci --include=dev --prefix server && npm run build --prefix server &&
+      DATABASE_URL="$DIRECT_DATABASE_URL" npm run db:deploy --prefix server
+    startCommand: node server/dist/index.js
+    healthCheckPath: /live
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: NODE_VERSION, value: "24" }
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: DEFAULT_COUNTRY_CODE, value: "91" }
+      - { key: META_API_VERSION, value: v27.0 }
+      - { key: COMPANY_NAME, sync: false }
+      - { key: OFFER_DAILY_LIMIT, value: "200" }
+      - { key: DATABASE_URL, sync: false }
+      - { key: DIRECT_DATABASE_URL, sync: false }
+      - { key: META_WEBHOOK_VERIFY_TOKEN, generateValue: true }
+      - { key: META_APP_SECRET, sync: false }
+      - { key: META_PHONE_NUMBER_ID, sync: false }
+      - { key: META_BUSINESS_ACCOUNT_ID, sync: false }
+      - { key: META_ACCESS_TOKEN, sync: false }
+      - { key: CALLFLOW_AGENT_URL, sync: false }
+      - { key: GROQ_API_KEY, sync: false }
+      - { key: FIRST_HOST_USERNAME, sync: false }
+      - { key: FIRST_HOST_PASSWORD, sync: false }
